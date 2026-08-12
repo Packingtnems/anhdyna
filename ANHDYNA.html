@@ -3,155 +3,92 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>App Quét Cân Điện Tử</title>
+    <title>App Quét Cân Điện Tử - Có AI</title>
     
     <!-- Thư viện ExcelJS và FileSaver -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.3.0/exceljs.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+    
+    <!-- Thư viện Tesseract.js (AI đọc chữ) -->
+    <script src="https://cdn.jsdelivr.net/npm/tesseract.js@4/dist/tesseract.min.js"></script>
 
     <style>
-        body {
-            margin: 0;
-            padding: 0;
-            background-color: #1e1e1e;
-            color: white;
-            font-family: Arial, sans-serif;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-        }
-
-        /* Khu vực Camera */
-        #scanner-container {
-            position: relative;
-            width: 100%;
-            max-width: 500px;
-            height: 50vh;
-            background-color: #000;
-            overflow: hidden;
-        }
-
-        #camera-feed {
-            width: 100%;
-            height: 100%;
-            object-fit: cover;
-        }
-
-        /* Khung ngắm màu đỏ */
+        body { margin: 0; padding: 0; background-color: #1e1e1e; color: white; font-family: Arial, sans-serif; display: flex; flex-direction: column; align-items: center; }
+        #scanner-container { position: relative; width: 100%; max-width: 500px; height: 50vh; background-color: #000; overflow: hidden; }
+        #camera-feed { width: 100%; height: 100%; object-fit: cover; }
+        
+        /* Khung ngắm chỉ để hướng dẫn người dùng căn hình */
         #viewfinder {
-            position: absolute;
-            top: 50%;
-            left: 50%;
-            transform: translate(-50%, -50%);
-            width: 60%;
-            height: 15%;
-            border: 3px solid red;
-            box-shadow: 0 0 0 1000px rgba(0, 0, 0, 0.5); /* Hiệu ứng tối xung quanh */
-            box-sizing: border-box;
-            z-index: 10;
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            width: 70%; height: 15%; border: 3px solid red;
+            box-shadow: 0 0 0 1000px rgba(0, 0, 0, 0.4); box-sizing: border-box; z-index: 10;
         }
 
-        /* Khu vực điều khiển */
-        .controls {
-            display: flex;
-            gap: 10px;
-            margin: 15px 0;
-        }
-
-        button {
-            padding: 12px 20px;
-            font-size: 16px;
-            font-weight: bold;
-            color: white;
-            border: none;
-            border-radius: 8px;
-            cursor: pointer;
-        }
-
+        .controls { display: flex; gap: 10px; margin: 15px 0; }
+        button { padding: 12px 20px; font-size: 16px; font-weight: bold; color: white; border: none; border-radius: 8px; cursor: pointer; }
+        
         #capture-btn { background-color: #ff3b30; }
         #capture-btn:active { background-color: #cc2e26; }
+        #capture-btn:disabled { background-color: #555; cursor: not-allowed; } /* Nút mờ đi khi AI đang đọc */
         
         #export-btn { background-color: #34c759; }
-        #export-btn:active { background-color: #2da94c; }
-
-        /* Danh sách kết quả tạm */
-        #results-container {
-            width: 90%;
-            max-width: 500px;
-            max-height: 35vh;
-            overflow-y: auto;
-            background: #2c2c2c;
-            border-radius: 8px;
-            padding: 10px;
-        }
-
-        .result-item {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            padding: 10px;
-            border-bottom: 1px solid #444;
-        }
-
-        .result-item img {
-            height: 40px;
-            border-radius: 4px;
-        }
+        
+        #results-container { width: 90%; max-width: 500px; max-height: 35vh; overflow-y: auto; background: #2c2c2c; border-radius: 8px; padding: 10px; }
+        .result-item { display: flex; align-items: center; justify-content: space-between; padding: 10px; border-bottom: 1px solid #444; }
+        .result-item img { height: 60px; border-radius: 4px; object-fit: cover; width: 80px;} /* Ảnh thumbnail to hơn */
     </style>
 </head>
 <body>
 
-    <!-- Camera và Khung ngắm -->
     <div id="scanner-container">
         <video id="camera-feed" autoplay playsinline></video>
         <div id="viewfinder"></div>
     </div>
 
-    <!-- Nút điều khiển -->
     <div class="controls">
         <button id="capture-btn">📸 Chụp & Đọc số</button>
         <button id="export-btn">💾 Xuất Excel</button>
     </div>
 
-    <!-- Hiển thị dữ liệu đã chụp -->
     <div id="results-container">
         <h3 style="margin-top: 0; text-align: center; font-size: 16px;">Dữ liệu đã quét</h3>
         <div id="results-list"></div>
     </div>
 
-    <!-- Canvas ẩn để xử lý ảnh -->
-    <canvas id="canvas" style="display:none;"></canvas>
-
     <script>
         const video = document.getElementById('camera-feed');
-        const canvas = document.getElementById('canvas');
-        const ctx = canvas.getContext('2d');
         const viewfinder = document.getElementById('viewfinder');
         const resultsList = document.getElementById('results-list');
+        const captureBtn = document.getElementById('capture-btn');
 
-        let scanData = []; // Mảng lưu trữ dữ liệu các lần chụp
+        let scanData = []; 
         let stt = 0;
 
-        // 1. Khởi động Camera điện thoại
+        // Bật Camera
         async function startCamera() {
             try {
                 const stream = await navigator.mediaDevices.getUserMedia({
-                    video: { 
-                        facingMode: 'environment', // Ép mở camera sau
-                        width: { ideal: 1280 },
-                        height: { ideal: 720 }
-                    }
+                    video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }
                 });
                 video.srcObject = stream;
             } catch (err) {
-                alert("Lỗi camera: Vui lòng cấp quyền mở máy ảnh trên trình duyệt!");
+                alert("Lỗi camera: Vui lòng cấp quyền mở máy ảnh!");
             }
         }
         window.addEventListener('load', startCamera);
 
-        // 2. Chức năng Chụp & Cắt ảnh
-        document.getElementById('capture-btn').addEventListener('click', () => {
-            // Tính toán tọa độ khung ngắm để cắt
+        // Xử lý nút Chụp
+        captureBtn.addEventListener('click', async () => {
+            // 1. Tạo Canvas để CHỤP TOÀN CẢNH (Lưu vào Excel)
+            const fullCanvas = document.createElement('canvas');
+            fullCanvas.width = video.videoWidth;
+            fullCanvas.height = video.videoHeight;
+            const fullCtx = fullCanvas.getContext('2d');
+            fullCtx.drawImage(video, 0, 0, fullCanvas.width, fullCanvas.height);
+            const fullBase64Image = fullCanvas.toDataURL('image/jpeg', 0.8); // Ảnh toàn cảnh
+
+            // 2. Tạo Canvas để CẮT GÓC (Chỉ đưa cho AI đọc)
+            const cropCanvas = document.createElement('canvas');
             const ratioX = video.videoWidth / video.clientWidth;
             const ratioY = video.videoHeight / video.clientHeight;
             const rect = viewfinder.getBoundingClientRect();
@@ -162,80 +99,78 @@
             const cropWidth = rect.width * ratioX;
             const cropHeight = rect.height * ratioY;
 
-            canvas.width = cropWidth;
-            canvas.height = cropHeight;
-
-            // Chụp và vẽ lên canvas
-            ctx.drawImage(video, cropX, cropY, cropWidth, cropHeight, 0, 0, cropWidth, cropHeight);
+            cropCanvas.width = cropWidth;
+            cropCanvas.height = cropHeight;
+            const cropCtx = cropCanvas.getContext('2d');
+            cropCtx.drawImage(video, cropX, cropY, cropWidth, cropHeight, 0, 0, cropWidth, cropHeight);
             
-            // Lấy ảnh Base64
-            const base64Image = canvas.toDataURL('image/jpeg', 0.8);
+            // 3. Gọi AI (Tesseract) đọc chữ từ ảnh cắt
+            captureBtn.disabled = true;
+            captureBtn.innerText = "⏳ Đang phân tích AI...";
 
-            // Mô phỏng AI đọc ra số. Ở bản thật, ảnh sẽ được gửi qua OpenCV/Tesseract
-            // Hiện tại dùng hộp thoại để người dùng tự xác nhận
-            let aiResult = prompt("AI đã phân tích ảnh. Xác nhận số cân nặng (kg):", "1.97");
-            
-            if (aiResult !== null && aiResult.trim() !== "") {
-                stt++;
-                // Lưu vào mảng
-                scanData.push({ stt: stt, weight: aiResult, image: base64Image });
+            try {
+                const { data: { text } } = await Tesseract.recognize(
+                    cropCanvas,
+                    'eng',
+                    { 
+                        // Cấu hình AI chỉ tập trung nhận diện số và dấu chấm
+                        tessedit_char_whitelist: '0123456789.' 
+                    }
+                );
                 
-                // Cập nhật giao diện
-                const div = document.createElement('div');
-                div.className = 'result-item';
-                div.innerHTML = `
-                    <span><b>${stt}.</b> ${aiResult} g</span>
-                    <img src="${base64Image}" alt="crop" />
-                `;
-                resultsList.prepend(div);
+                let detectedNumber = text.trim();
+
+                // Hiện hộp thoại cho người dùng kiểm tra lại số AI vừa đọc
+                let userConfirm = prompt("AI đọc được số bên dưới. Bạn có thể sửa lại nếu AI đọc sai:", detectedNumber);
+                
+                if (userConfirm !== null && userConfirm.trim() !== "") {
+                    stt++;
+                    // LƯU Ý: Lưu ảnh toàn cảnh (fullBase64Image) vào dữ liệu
+                    scanData.push({ stt: stt, weight: userConfirm, image: fullBase64Image });
+                    
+                    const div = document.createElement('div');
+                    div.className = 'result-item';
+                    div.innerHTML = `
+                        <span><b>${stt}.</b> ${userConfirm} g</span>
+                        <img src="${fullBase64Image}" alt="Ảnh toàn cảnh" />
+                    `;
+                    resultsList.prepend(div);
+                }
+            } catch (error) {
+                alert("AI gặp lỗi khi đọc ảnh. Vui lòng thử lại!");
+            } finally {
+                captureBtn.disabled = false;
+                captureBtn.innerText = "📸 Chụp & Đọc số";
             }
         });
 
-        // 3. Chức năng Xuất file Excel chứa hình ảnh
+        // Xuất Excel
         document.getElementById('export-btn').addEventListener('click', async () => {
-            if (scanData.length === 0) {
-                alert("Chưa có dữ liệu nào để xuất!");
-                return;
-            }
+            if (scanData.length === 0) return alert("Chưa có dữ liệu!");
 
             const workbook = new ExcelJS.Workbook();
             const worksheet = workbook.addWorksheet('Sheet1');
 
-            // Thiết lập độ rộng cột (Cột A: STT, Cột B: Weight, Cột C: Hình ảnh)
             worksheet.getColumn(1).width = 10; 
             worksheet.getColumn(2).width = 15; 
-            worksheet.getColumn(3).width = 30; 
+            worksheet.getColumn(3).width = 40; // Nới rộng cột ảnh ra
 
-            // Dòng tiêu đề
-            const headerRow = worksheet.addRow(['STT', 'Weight (g)', 'Hình ảnh chứng minh']);
-            headerRow.font = { bold: true };
+            worksheet.addRow(['STT', 'Weight (g)', 'Hình ảnh chứng minh']).font = { bold: true };
 
-            // Thêm từng dữ liệu vào Excel
             scanData.forEach((data, index) => {
-                // Thêm dòng mới (chỉ chứa chữ)
                 const row = worksheet.addRow([data.stt, parseFloat(data.weight), '']);
-                row.height = 60; // Mở rộng chiều cao dòng để nhét vừa ảnh
+                row.height = 120; // Tăng chiều cao dòng để ảnh to hơn
 
-                // Chèn ảnh vào file Excel
-                const imageId = workbook.addImage({
-                    base64: data.image,
-                    extension: 'jpeg',
-                });
-
-                // Tọa độ chèn ảnh (cột C = index 2)
+                const imageId = workbook.addImage({ base64: data.image, extension: 'jpeg' });
                 worksheet.addImage(imageId, {
-                    tl: { col: 2, row: row.number - 1 }, // row.number - 1 vì zero-based index
-                    ext: { width: 150, height: 60 }
+                    tl: { col: 2, row: row.number - 1 }, 
+                    ext: { width: 220, height: 140 } // Cài đặt kích thước ảnh hiển thị trong Excel to ra
                 });
             });
 
-            // Định dạng xuất file
             const buffer = await workbook.xlsx.writeBuffer();
             const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-            
-            // Lấy ngày giờ hiện tại làm tên file
-            const dateStr = new Date().toISOString().slice(0,10);
-            saveAs(blob, `Du_Lieu_Can_${dateStr}.xlsx`);
+            saveAs(blob, `Ket_Qua_Can_${new Date().getTime()}.xlsx`);
         });
     </script>
 </body>
