@@ -99,7 +99,7 @@
         window.addEventListener('load', startCamera);
 
         // Xử lý nút Chụp
-        // Xử lý nút Chụp
+        // Xử lý nút Chụp (Tối ưu tốc độ)
     captureBtn.addEventListener('click', async () => {
         const currentApiKey = apiKeyInput.value.trim();
 
@@ -109,15 +109,15 @@
             return;
         }
 
-        // 1. Tạo Canvas CHỤP TOÀN CẢNH (Lưu vào Excel)
+        // 1. Tạo Canvas CHỤP TOÀN CẢNH (Nén nhẹ chất lượng 0.6 để lưu trữ mượt mà)
         const fullCanvas = document.createElement('canvas');
         fullCanvas.width = video.videoWidth;
         fullCanvas.height = video.videoHeight;
         const fullCtx = fullCanvas.getContext('2d');
         fullCtx.drawImage(video, 0, 0, fullCanvas.width, fullCanvas.height);
-        const fullBase64Image = fullCanvas.toDataURL('image/jpeg', 0.8);
+        const fullBase64Image = fullCanvas.toDataURL('image/jpeg', 0.6);
 
-        // 2. Tạo Canvas CẮT GÓC (Chỉ đưa cho AI đọc để tập trung vào số)
+        // 2. Tạo Canvas CẮT GÓC (Thu nhỏ kích thước vùng cắt để AI xử lý siêu tốc)
         const cropCanvas = document.createElement('canvas');
         const ratioX = video.videoWidth / video.clientWidth;
         const ratioY = video.videoHeight / video.clientHeight;
@@ -129,25 +129,26 @@
         const cropWidth = rect.width * ratioX;
         const cropHeight = rect.height * ratioY;
 
-        cropCanvas.width = cropWidth;
-        cropCanvas.height = cropHeight;
+        // Giới hạn kích thước vùng cắt tối đa để AI đọc nhanh nhất
+        cropCanvas.width = 400; 
+        cropCanvas.height = 400 * (cropHeight / cropWidth);
         const cropCtx = cropCanvas.getContext('2d');
-        cropCtx.drawImage(video, cropX, cropY, cropWidth, cropHeight, 0, 0, cropWidth, cropHeight);
+        cropCtx.drawImage(video, cropX, cropY, cropWidth, cropHeight, 0, 0, cropCanvas.width, cropCanvas.height);
         
-        // Lấy Base64 của ảnh đã cắt
-        const cropBase64 = cropCanvas.toDataURL('image/jpeg', 0.9).split(',')[1];
+        // Lấy Base64 của ảnh đã cắt (độ nén cao cho AI)
+        const cropBase64 = cropCanvas.toDataURL('image/jpeg', 0.7).split(',')[1];
         
-        // 3. Gọi AI Vision với định danh flash-latest
+        // 3. Gọi AI Vision với định danh chuẩn gemini-1.5-flash-latest
         captureBtn.disabled = true;
-        captureBtn.innerText = "⏳ Đang phân tích...";
+        captureBtn.innerText = "⏳ Đang đọc số...";
 
         try {
-            const apiEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=${currentApiKey}`;
+            const apiEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash-latest:generateContent?key=${currentApiKey}`;
             
             const requestBody = {
                 contents: [{
                     parts: [
-                        { text: "Bạn là một hệ thống đọc số liệu cân điện tử. Hãy đọc con số hiển thị trên màn hình LED trong ảnh này. Chỉ trả về duy nhất con số bạn nhìn thấy (ví dụ: 2.00, 150.5). Tuyệt đối không giải thích, không viết thêm bất kỳ chữ cái hay ký tự nào khác." },
+                        { text: "Đọc nhanh con số trên màn hình LED trong ảnh. Chỉ trả về duy nhất con số (ví dụ: 150.5), không giải thích gì thêm." },
                         { inline_data: { mime_type: "image/jpeg", data: cropBase64 } }
                     ]
                 }]
@@ -186,7 +187,7 @@
                 resultsList.prepend(div);
             }
         } catch (error) {
-            alert("Lỗi: Không thể kết nối với AI. Hãy kiểm tra lại API Key hoặc quyền truy cập của mã nguồn!");
+            alert("Lỗi: Không thể kết nối với AI. Hãy kiểm tra lại API Key!");
             console.error(error);
         } finally {
             captureBtn.disabled = false;
