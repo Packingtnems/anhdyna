@@ -77,10 +77,21 @@
     }
     window.addEventListener('load', startCamera);
 
-    // --- HÀM TIỀN XỬ LÝ ẢNH (BẮT THEO MÀU ĐỎ LED) ---
-    function preprocessCanvas(canvas) {
-        const ctx = canvas.getContext('2d');
-        const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    // --- HÀM TIỀN XỬ LÝ ẢNH NÂNG CAO CHO LED 7 ĐOẠN ---
+    function preprocessCanvasForLED(canvas) {
+        // 1. Phóng to ảnh lên 3 lần để AI dễ nhìn hơn
+        const scale = 3;
+        const tempCanvas = document.createElement('canvas');
+        tempCanvas.width = canvas.width * scale;
+        tempCanvas.height = canvas.height * scale;
+        const tempCtx = tempCanvas.getContext('2d');
+
+        // 2. Dùng filter làm mờ (blur) để nối các nét đứt của LED 7 đoạn lại với nhau
+        tempCtx.filter = 'blur(2px)';
+        tempCtx.drawImage(canvas, 0, 0, tempCanvas.width, tempCanvas.height);
+
+        // 3. Quét màu đỏ và biến thành chữ đen, nền trắng
+        const imageData = tempCtx.getImageData(0, 0, tempCanvas.width, tempCanvas.height);
         const data = imageData.data;
 
         for (let i = 0; i < data.length; i += 4) {
@@ -88,23 +99,20 @@
             let g = data[i + 1];
             let b = data[i + 2];
 
-            // Điều kiện nhận diện màu đỏ: 
-            // Kênh Đỏ (r) phải đủ sáng (>120) VÀ vượt trội hơn so với Xanh lá (g) và Xanh dương (b)
-            if (r > 150 && r > g * 2 && r > b * 2) { 
-                // Là màu đỏ LED -> Chuyển thành ĐEN cho AI dễ đọc
-                data[i] = data[i + 1] = data[i + 2] = 0; 
+            // Bắt màu đỏ (hạ chuẩn xuống một chút để bao quát cả đỏ nhạt)
+            if (r > 90 && r > g * 1.2 && r > b * 1.2) {
+                data[i] = data[i + 1] = data[i + 2] = 0; // Chữ Đen
             } else {
-                // Các màu khác (nền) -> Chuyển thành TRẮNG
-                data[i] = data[i + 1] = data[i + 2] = 255; 
+                data[i] = data[i + 1] = data[i + 2] = 255; // Nền Trắng
             }
         }
-        ctx.putImageData(imageData, 0, 0);
+        tempCtx.putImageData(imageData, 0, 0);
+        return tempCanvas; // Trả về ảnh đã qua xử lý
     }
-    // --------------------------------
 
     // Xử lý nút Chụp
     captureBtn.addEventListener('click', async () => {
-        // 1. Tạo Canvas để CHỤP TOÀN CẢNH (Lưu vào Excel)
+        // Tạo Canvas CHỤP TOÀN CẢNH
         const fullCanvas = document.createElement('canvas');
         fullCanvas.width = video.videoWidth;
         fullCanvas.height = video.videoHeight;
@@ -112,7 +120,7 @@
         fullCtx.drawImage(video, 0, 0, fullCanvas.width, fullCanvas.height);
         const fullBase64Image = fullCanvas.toDataURL('image/jpeg', 0.8);
 
-        // 2. Tạo Canvas để CẮT GÓC (Chỉ đưa cho AI đọc)
+        // Tạo Canvas CẮT GÓC
         const cropCanvas = document.createElement('canvas');
         const ratioX = video.videoWidth / video.clientWidth;
         const ratioY = video.videoHeight / video.clientHeight;
@@ -129,16 +137,16 @@
         const cropCtx = cropCanvas.getContext('2d');
         cropCtx.drawImage(video, cropX, cropY, cropWidth, cropHeight, 0, 0, cropWidth, cropHeight);
         
-        // --- GỌI HÀM LỌC MÀU TRƯỚC KHI GỬI CHO AI ---
-        preprocessCanvas(cropCanvas);
+        // --- CHẠY HÀM XỬ LÝ ẢNH MỚI ---
+        const processedCanvas = preprocessCanvasForLED(cropCanvas);
         
-        // 3. Gọi AI (Tesseract) đọc chữ
         captureBtn.disabled = true;
         captureBtn.innerText = "⏳ Đang phân tích AI...";
 
         try {
+            // Đưa ảnh đã làm mờ nối nét và lọc màu cho Tesseract
             const { data: { text } } = await Tesseract.recognize(
-                cropCanvas,
+                processedCanvas,
                 'eng',
                 { 
                     tessedit_char_whitelist: '0123456789.',
