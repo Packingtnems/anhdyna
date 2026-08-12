@@ -90,7 +90,7 @@
 
             // Điều kiện nhận diện màu đỏ: 
             // Kênh Đỏ (r) phải đủ sáng (>120) VÀ vượt trội hơn so với Xanh lá (g) và Xanh dương (b)
-            if (r > 120 && r > g * 1.3 && r > b * 1.3) { 
+            if (r > 150 && r > g * 1.3 && r > b * 1.3) { 
                 // Là màu đỏ LED -> Chuyển thành ĐEN cho AI dễ đọc
                 data[i] = data[i + 1] = data[i + 2] = 0; 
             } else {
