@@ -55,123 +55,156 @@
         <div id="results-list"></div>
     </div>
 
-    <script>
-        const video = document.getElementById('camera-feed');
-        const viewfinder = document.getElementById('viewfinder');
-        const resultsList = document.getElementById('results-list');
-        const captureBtn = document.getElementById('capture-btn');
+<script>
+    const video = document.getElementById('camera-feed');
+    const viewfinder = document.getElementById('viewfinder');
+    const resultsList = document.getElementById('results-list');
+    const captureBtn = document.getElementById('capture-btn');
 
-        let scanData = []; 
-        let stt = 0;
+    let scanData = []; 
+    let stt = 0;
 
-        // Bật Camera
-        async function startCamera() {
-            try {
-                const stream = await navigator.mediaDevices.getUserMedia({
-                    video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }
-                });
-                video.srcObject = stream;
-            } catch (err) {
-                alert("Lỗi camera: Vui lòng cấp quyền mở máy ảnh!");
+    // Bật Camera
+    async function startCamera() {
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({
+                video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }
+            });
+            video.srcObject = stream;
+        } catch (err) {
+            alert("Lỗi camera: Vui lòng cấp quyền mở máy ảnh!");
+        }
+    }
+    window.addEventListener('load', startCamera);
+
+    // --- THÊM HÀM TIỀN XỬ LÝ ẢNH ---
+    // Hàm này chuyển ảnh thành trắng đen, đảo màu (biến chữ đỏ sáng thành đen, nền tối thành trắng)
+    function preprocessCanvas(canvas) {
+        const ctx = canvas.getContext('2d');
+        const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const data = imageData.data;
+
+        for (let i = 0; i < data.length; i += 4) {
+            let r = data[i];
+            let g = data[i + 1];
+            let b = data[i + 2];
+
+            // 1. Tính toán độ sáng (Grayscale)
+            let brightness = 0.299 * r + 0.587 * g + 0.114 * b;
+
+            // 2. Phân ngưỡng (Thresholding) & Đảo màu (Inverting)
+            // Nếu độ sáng lớn hơn ngưỡng 100 (phần LED đỏ đang sáng) -> Chuyển thành màu ĐEN (0)
+            // Ngược lại (phần nền tối) -> Chuyển thành màu TRẮNG (255)
+            // Tesseract đọc chữ ĐEN trên nền TRẮNG tốt nhất
+            if (brightness > 100) { 
+                data[i] = data[i + 1] = data[i + 2] = 0; // Đen
+            } else {
+                data[i] = data[i + 1] = data[i + 2] = 255; // Trắng
             }
         }
-        window.addEventListener('load', startCamera);
+        ctx.putImageData(imageData, 0, 0);
+    }
+    // --------------------------------
 
-        // Xử lý nút Chụp
-        captureBtn.addEventListener('click', async () => {
-            // 1. Tạo Canvas để CHỤP TOÀN CẢNH (Lưu vào Excel)
-            const fullCanvas = document.createElement('canvas');
-            fullCanvas.width = video.videoWidth;
-            fullCanvas.height = video.videoHeight;
-            const fullCtx = fullCanvas.getContext('2d');
-            fullCtx.drawImage(video, 0, 0, fullCanvas.width, fullCanvas.height);
-            const fullBase64Image = fullCanvas.toDataURL('image/jpeg', 0.8); // Ảnh toàn cảnh
+    // Xử lý nút Chụp
+    captureBtn.addEventListener('click', async () => {
+        // 1. Tạo Canvas để CHỤP TOÀN CẢNH (Lưu vào Excel)
+        const fullCanvas = document.createElement('canvas');
+        fullCanvas.width = video.videoWidth;
+        fullCanvas.height = video.videoHeight;
+        const fullCtx = fullCanvas.getContext('2d');
+        fullCtx.drawImage(video, 0, 0, fullCanvas.width, fullCanvas.height);
+        const fullBase64Image = fullCanvas.toDataURL('image/jpeg', 0.8); // Ảnh toàn cảnh
 
-            // 2. Tạo Canvas để CẮT GÓC (Chỉ đưa cho AI đọc)
-            const cropCanvas = document.createElement('canvas');
-            const ratioX = video.videoWidth / video.clientWidth;
-            const ratioY = video.videoHeight / video.clientHeight;
-            const rect = viewfinder.getBoundingClientRect();
-            const videoRect = video.getBoundingClientRect();
+        // 2. Tạo Canvas để CẮT GÓC (Chỉ đưa cho AI đọc)
+        const cropCanvas = document.createElement('canvas');
+        const ratioX = video.videoWidth / video.clientWidth;
+        const ratioY = video.videoHeight / video.clientHeight;
+        const rect = viewfinder.getBoundingClientRect();
+        const videoRect = video.getBoundingClientRect();
 
-            const cropX = (rect.left - videoRect.left) * ratioX;
-            const cropY = (rect.top - videoRect.top) * ratioY;
-            const cropWidth = rect.width * ratioX;
-            const cropHeight = rect.height * ratioY;
+        const cropX = (rect.left - videoRect.left) * ratioX;
+        const cropY = (rect.top - videoRect.top) * ratioY;
+        const cropWidth = rect.width * ratioX;
+        const cropHeight = rect.height * ratioY;
 
-            cropCanvas.width = cropWidth;
-            cropCanvas.height = cropHeight;
-            const cropCtx = cropCanvas.getContext('2d');
-            cropCtx.drawImage(video, cropX, cropY, cropWidth, cropHeight, 0, 0, cropWidth, cropHeight);
-            
-            // 3. Gọi AI (Tesseract) đọc chữ từ ảnh cắt
-            captureBtn.disabled = true;
-            captureBtn.innerText = "⏳ Đang phân tích AI...";
+        cropCanvas.width = cropWidth;
+        cropCanvas.height = cropHeight;
+        const cropCtx = cropCanvas.getContext('2d');
+        cropCtx.drawImage(video, cropX, cropY, cropWidth, cropHeight, 0, 0, cropWidth, cropHeight);
+        
+        // --- GỌI HÀM XỬ LÝ ẢNH TRƯỚC KHI ĐƯA CHO AI ---
+        preprocessCanvas(cropCanvas);
+        
+        // 3. Gọi AI (Tesseract) đọc chữ từ ảnh cắt
+        captureBtn.disabled = true;
+        captureBtn.innerText = "⏳ Đang phân tích AI...";
 
-            try {
-                const { data: { text } } = await Tesseract.recognize(
-                    cropCanvas,
-                    'eng',
-                    { 
-                        // Cấu hình AI chỉ tập trung nhận diện số và dấu chấm
-                        tessedit_char_whitelist: '0123456789.' 
-                    }
-                );
-                
-                let detectedNumber = text.trim();
-
-                // Hiện hộp thoại cho người dùng kiểm tra lại số AI vừa đọc
-                let userConfirm = prompt("AI đọc được số bên dưới. Bạn có thể sửa lại nếu AI đọc sai:", detectedNumber);
-                
-                if (userConfirm !== null && userConfirm.trim() !== "") {
-                    stt++;
-                    // LƯU Ý: Lưu ảnh toàn cảnh (fullBase64Image) vào dữ liệu
-                    scanData.push({ stt: stt, weight: userConfirm, image: fullBase64Image });
-                    
-                    const div = document.createElement('div');
-                    div.className = 'result-item';
-                    div.innerHTML = `
-                        <span><b>${stt}.</b> ${userConfirm} g</span>
-                        <img src="${fullBase64Image}" alt="Ảnh toàn cảnh" />
-                    `;
-                    resultsList.prepend(div);
+        try {
+            const { data: { text } } = await Tesseract.recognize(
+                cropCanvas,
+                'eng',
+                { 
+                    tessedit_char_whitelist: '0123456789.',
+                    // THÊM CẤU HÌNH NÀY: Báo cho AI biết đây chỉ là 1 dòng text đơn lẻ, giúp tránh nhận diện sai các khoảng trắng
+                    tessedit_pageseg_mode: '7' 
                 }
-            } catch (error) {
-                alert("AI gặp lỗi khi đọc ảnh. Vui lòng thử lại!");
-            } finally {
-                captureBtn.disabled = false;
-                captureBtn.innerText = "📸 Chụp & Đọc số";
+            );
+            
+            let detectedNumber = text.trim();
+
+            // Hiện hộp thoại cho người dùng kiểm tra lại số AI vừa đọc
+            let userConfirm = prompt("AI đọc được số bên dưới. Bạn có thể sửa lại nếu AI đọc sai:", detectedNumber);
+            
+            if (userConfirm !== null && userConfirm.trim() !== "") {
+                stt++;
+                // LƯU Ý: Lưu ảnh toàn cảnh (fullBase64Image) vào dữ liệu
+                scanData.push({ stt: stt, weight: userConfirm, image: fullBase64Image });
+                
+                const div = document.createElement('div');
+                div.className = 'result-item';
+                div.innerHTML = `
+                    <span><b>${stt}.</b> ${userConfirm} g</span>
+                    <img src="${fullBase64Image}" alt="Ảnh toàn cảnh" />
+                `;
+                resultsList.prepend(div);
             }
-        });
+        } catch (error) {
+            alert("AI gặp lỗi khi đọc ảnh. Vui lòng thử lại!");
+        } finally {
+            captureBtn.disabled = false;
+            captureBtn.innerText = "📸 Chụp & Đọc số";
+        }
+    });
 
-        // Xuất Excel
-        document.getElementById('export-btn').addEventListener('click', async () => {
-            if (scanData.length === 0) return alert("Chưa có dữ liệu!");
+    // Xuất Excel
+    document.getElementById('export-btn').addEventListener('click', async () => {
+        if (scanData.length === 0) return alert("Chưa có dữ liệu!");
 
-            const workbook = new ExcelJS.Workbook();
-            const worksheet = workbook.addWorksheet('Sheet1');
+        const workbook = new ExcelJS.Workbook();
+        const worksheet = workbook.addWorksheet('Sheet1');
 
-            worksheet.getColumn(1).width = 10; 
-            worksheet.getColumn(2).width = 15; 
-            worksheet.getColumn(3).width = 40; // Nới rộng cột ảnh ra
+        worksheet.getColumn(1).width = 10; 
+        worksheet.getColumn(2).width = 15; 
+        worksheet.getColumn(3).width = 40; 
 
-            worksheet.addRow(['STT', 'Weight (g)', 'Hình ảnh chứng minh']).font = { bold: true };
+        worksheet.addRow(['STT', 'Weight (g)', 'Hình ảnh chứng minh']).font = { bold: true };
 
-            scanData.forEach((data, index) => {
-                const row = worksheet.addRow([data.stt, parseFloat(data.weight), '']);
-                row.height = 120; // Tăng chiều cao dòng để ảnh to hơn
+        scanData.forEach((data, index) => {
+            const row = worksheet.addRow([data.stt, parseFloat(data.weight), '']);
+            row.height = 120; 
 
-                const imageId = workbook.addImage({ base64: data.image, extension: 'jpeg' });
-                worksheet.addImage(imageId, {
-                    tl: { col: 2, row: row.number - 1 }, 
-                    ext: { width: 220, height: 140 } // Cài đặt kích thước ảnh hiển thị trong Excel to ra
-                });
+            const imageId = workbook.addImage({ base64: data.image, extension: 'jpeg' });
+            worksheet.addImage(imageId, {
+                tl: { col: 2, row: row.number - 1 }, 
+                ext: { width: 220, height: 140 } 
             });
-
-            const buffer = await workbook.xlsx.writeBuffer();
-            const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-            saveAs(blob, `Ket_Qua_Can_${new Date().getTime()}.xlsx`);
         });
-    </script>
+
+        const buffer = await workbook.xlsx.writeBuffer();
+        const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+        saveAs(blob, `Ket_Qua_Can_${new Date().getTime()}.xlsx`);
+    });
+</script>
 </body>
 </html>
